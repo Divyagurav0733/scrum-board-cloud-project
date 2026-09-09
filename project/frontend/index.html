@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Scrum Task Board</title>
+<style>
+  :root { --gap: 16px; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+    background: #f4f5f7;
+    margin: 0;
+    padding: 24px;
+    color: #172b4d;
+  }
+  h1 { margin-top: 0; }
+  .toolbar {
+    display: flex;
+    gap: var(--gap);
+    margin-bottom: 20px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .toolbar input, .toolbar select {
+    padding: 8px 10px;
+    border: 1px solid #dfe1e6;
+    border-radius: 4px;
+    font-size: 14px;
+  }
+  .toolbar button {
+    padding: 8px 16px;
+    background: #0052cc;
+    color: white;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 14px;
+  }
+  .toolbar button:hover { background: #0747a6; }
+  .board {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: var(--gap);
+  }
+  .column {
+    background: #ebecf0;
+    border-radius: 8px;
+    padding: 12px;
+    min-height: 400px;
+  }
+  .column h2 {
+    font-size: 14px;
+    text-transform: uppercase;
+    color: #5e6c84;
+    margin-top: 4px;
+  }
+  .card {
+    background: white;
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+    box-shadow: 0 1px 2px rgba(9,30,66,0.25);
+  }
+  .card h3 { margin: 0 0 6px 0; font-size: 14px; }
+  .card p { margin: 0 0 8px 0; font-size: 12px; color: #5e6c84; }
+  .card .meta { font-size: 11px; color: #6b778c; margin-bottom: 8px; }
+  .card select { width: 100%; font-size: 12px; padding: 4px; }
+  .status-banner {
+    padding: 8px 12px;
+    border-radius: 4px;
+    margin-bottom: 16px;
+    font-size: 13px;
+  }
+  .ok { background: #e3fcef; color: #006644; }
+  .err { background: #ffebe6; color: #bf2600; }
+</style>
+  <script src="config.js"></script>
+</head>
+<body>
+  <h1>🗂 Scrum Task Board</h1>
+  <div id="banner" class="status-banner" style="display:none;"></div>
+
+  <div class="toolbar">
+    <input id="taskTitle" placeholder="Task title" />
+    <input id="taskDesc" placeholder="Description" />
+    <select id="assigneeSelect"><option value="">Unassigned</option></select>
+    <button onclick="createTask()">+ Add Task</button>
+    <span style="margin-left:20px">Add member:</span>
+    <input id="memberName" placeholder="Name" style="width:110px" />
+    <input id="memberEmail" placeholder="Email" style="width:150px" />
+    <button onclick="createUser()">+ Add Member</button>
+  </div>
+
+  <div class="board">
+    <div class="column" id="col-todo"><h2>To-Do</h2></div>
+    <div class="column" id="col-inprogress"><h2>In Progress</h2></div>
+    <div class="column" id="col-done"><h2>Done</h2></div>
+  </div>
+
+<script>
+  // The frontend talks ONLY to the API Gateway - never directly to a backend
+  // microservice. The gateway URL is injected at build/run time.
+  const API_BASE = window.API_BASE_URL || "http://localhost:8080";
+
+  const STATUS_TO_COL = { "To-Do": "col-todo", "In Progress": "col-inprogress", "Done": "col-done" };
+  let users = [];
+
+  function showBanner(msg, ok) {
+    const b = document.getElementById('banner');
+    b.style.display = 'block';
+    b.className = 'status-banner ' + (ok ? 'ok' : 'err');
+    b.textContent = msg;
+    setTimeout(() => (b.style.display = 'none'), 3000);
+  }
+
+  async function fetchUsers() {
+    try {
+      const res = await fetch(`${API_BASE}/api/users`);
+      users = await res.json();
+      const sel = document.getElementById('assigneeSelect');
+      sel.innerHTML = '<option value="">Unassigned</option>' +
+        users.map(u => `<option value="${u.id}">${u.name}</option>`).join('');
+    } catch (e) {
+      showBanner('Could not load users from user-service', false);
+    }
+  }
+
+  async function fetchTasks() {
+    document.querySelectorAll('.column').forEach(c => {
+      c.innerHTML = c.querySelector('h2').outerHTML;
+    });
+    try {
+      const res = await fetch(`${API_BASE}/api/tasks`);
+      const tasks = await res.json();
+      tasks.forEach(renderTask);
+    } catch (e) {
+      showBanner('Could not load tasks from task-service', false);
+    }
+  }
+
+  function renderTask(task) {
+    const col = document.getElementById(STATUS_TO_COL[task.status] || 'col-todo');
+    const assignee = users.find(u => u.id === task.assignee_id);
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `
+      <h3>${task.title}</h3>
+      <p>${task.description || ''}</p>
+      <div class="meta">👤 ${assignee ? assignee.name : 'Unassigned'}</div>
+      <select onchange="moveTask(${task.id}, this.value)">
+        ${['To-Do', 'In Progress', 'Done'].map(s =>
+          `<option value="${s}" ${s === task.status ? 'selected' : ''}>${s}</option>`).join('')}
+      </select>
+    `;
+    col.appendChild(card);
+  }
+
+  async function createTask() {
+    const title = document.getElementById('taskTitle').value.trim();
+    const description = document.getElementById('taskDesc').value.trim();
+    const assignee_id = document.getElementById('assigneeSelect').value || null;
+    if (!title) return showBanner('Task title required', false);
+    try {
+      const res = await fetch(`${API_BASE}/api/tasks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, description, assignee_id, status: 'To-Do' }),
+      });
+      if (!res.ok) throw new Error();
+      document.getElementById('taskTitle').value = '';
+      document.getElementById('taskDesc').value = '';
+      showBanner('Task created', true);
+      fetchTasks();
+    } catch (e) {
+      showBanner('Failed to create task', false);
+    }
+  }
+
+  async function moveTask(id, status) {
+    try {
+      await fetch(`${API_BASE}/api/tasks/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status }),
+      });
+      fetchTasks();
+    } catch (e) {
+      showBanner('Failed to move task', false);
+    }
+  }
+
+  async function createUser() {
+    const name = document.getElementById('memberName').value.trim();
+    const email = document.getElementById('memberEmail').value.trim();
+    if (!name || !email) return showBanner('Name and email required', false);
+    try {
+      const res = await fetch(`${API_BASE}/api/users`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, email }),
+      });
+      if (!res.ok) throw new Error();
+      document.getElementById('memberName').value = '';
+      document.getElementById('memberEmail').value = '';
+      showBanner('Member added', true);
+      fetchUsers();
+    } catch (e) {
+      showBanner('Failed to add member', false);
+    }
+  }
+
+  fetchUsers().then(fetchTasks);
+  setInterval(fetchTasks, 5000); // simple polling refresh
+</script>
+</body>
+</html>

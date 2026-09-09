@@ -1,0 +1,107 @@
+# docker-compose.yml
+# ----------------------------------------------------------------------
+# This file is for LOCAL integration testing only, so you can verify the
+# whole system works together before pushing images to Docker Hub and
+# deploying each container to its own separate cloud VM (see README.md).
+#
+# On the real cloud deployment:
+#   VM 1: user-service  + user-db  (PostgreSQL)
+#   VM 2: task-service  + task-db  (MySQL)
+#   VM 3: api-gateway
+#   VM 4: frontend
+# ----------------------------------------------------------------------
+version: "3.9"
+
+services:
+  # ---------- VM 1: User microservice + its dedicated PostgreSQL DB ----------
+  user-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${USER_DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${USER_DB_PASSWORD:-change_me}
+      POSTGRES_DB: ${USER_DB_NAME:-userdb}
+    volumes:
+      - user_db_data:/var/lib/postgresql/data
+    networks:
+      - vm1-net
+
+  user-service:
+    build: ./user-service
+    environment:
+      PORT: 5001
+      DB_HOST: user-db
+      DB_PORT: 5432
+      DB_USER: ${USER_DB_USER:-postgres}
+      DB_PASSWORD: ${USER_DB_PASSWORD:-change_me}
+      DB_NAME: ${USER_DB_NAME:-userdb}
+    depends_on:
+      - user-db
+    ports:
+      - "5001:5001"
+    networks:
+      - vm1-net
+      - backbone
+
+  # ---------- VM 2: Task microservice + its dedicated MySQL DB ----------
+  task-db:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${TASK_DB_PASSWORD:-change_me}
+      MYSQL_DATABASE: ${TASK_DB_NAME:-taskdb}
+    volumes:
+      - task_db_data:/var/lib/mysql
+    networks:
+      - vm2-net
+
+  task-service:
+    build: ./task-service
+    environment:
+      PORT: 5002
+      DB_HOST: task-db
+      DB_PORT: 3306
+      DB_USER: root
+      DB_PASSWORD: ${TASK_DB_PASSWORD:-change_me}
+      DB_NAME: ${TASK_DB_NAME:-taskdb}
+    depends_on:
+      - task-db
+    ports:
+      - "5002:5002"
+    networks:
+      - vm2-net
+      - backbone
+
+  # ---------- VM 3: API Gateway (sole entry point) ----------
+  api-gateway:
+    build: ./api-gateway
+    environment:
+      PORT: 8080
+      USER_SERVICE_URL: http://user-service:5001
+      TASK_SERVICE_URL: http://task-service:5002
+    depends_on:
+      - user-service
+      - task-service
+    ports:
+      - "8080:8080"
+    networks:
+      - backbone
+
+  # ---------- VM 4: Frontend ----------
+  frontend:
+    build: ./frontend
+    environment:
+      API_GATEWAY_URL: http://localhost:8080
+    depends_on:
+      - api-gateway
+    ports:
+      - "3000:80"
+    networks:
+      - backbone
+
+networks:
+  vm1-net:
+  vm2-net:
+  backbone:
+
+volumes:
+  user_db_data:
+  task_db_data:
